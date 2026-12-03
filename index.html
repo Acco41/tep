@@ -1,0 +1,465 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TEP Mappa</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+  :root { --bg: #fff; --fg: #1a1a1a; --muted: #666; --line: #ddd; --hover: #f2f2f2; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #1c1c1e; --fg: #eee; --muted: #999; --line: #333; --hover: #2a2a2c; } }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font: 14px system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+  body { display: flex; }
+  #side { width: 300px; display: flex; flex-direction: column; border-right: 1px solid var(--line); }
+  #side header { padding: 10px; display: grid; gap: 6px; align-content: start; overflow-y: auto; flex: none; max-height: 65%; }
+  #vgrip { height: 6px; cursor: row-resize; background: var(--line); flex: none; touch-action: none; }
+  #vgrip:hover, #vgrip.drag { background: #0d6efd; }
+  #side input[type=search] { width: 100%; padding: 6px 8px; font: inherit; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; }
+  #status { color: var(--muted); font-size: 12px; }
+  #routes { overflow-y: auto; flex: 1; }
+  #routes label { display: flex; gap: 8px; align-items: center; padding: 5px 10px; cursor: pointer; }
+  #routes label:hover { background: var(--hover); }
+  .badge { min-width: 34px; text-align: center; padding: 2px 4px; border-radius: 4px; color: #fff; font-weight: 600; font-size: 12px; }
+  .desc { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #map { flex: 1; }
+  #grip { width: 6px; cursor: col-resize; background: var(--line); flex: none; touch-action: none; }
+  #grip:hover, #grip.drag { background: #0d6efd; }
+  #toggle { display: none; }
+  .bus { width: 30px; height: 30px; display: grid; place-items: center; }
+  .bus .arrow { position: absolute; inset: 0; }
+  .bus .lbl { position: relative; color: #fff; font: 600 11px system-ui; padding: 1px 3px; border-radius: 4px; border: 1px solid #fff; }
+  .pl { display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; align-items: center; margin: 6px 0; font-size: 12px; }
+  .pl button, .pl input, .pl select { font: inherit; }
+  .pl button.active { outline: 2px solid #0d6efd; }
+  .pl input[type=search] { min-width: 0; padding: 3px 5px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 4px; }
+  #sugg div { padding: 4px 6px; font-size: 12px; cursor: pointer; border-bottom: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #sugg div:hover { background: var(--hover); }
+  #stQ { width: 100%; margin: 6px 0; padding: 4px 6px; font: inherit; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 4px; }
+  #stBody { overflow-y: auto; font-size: 12px; resize: vertical; }  /* drag the corner */
+  #stBody .tabs button.on { font-weight: 700; outline: 2px solid #0d6efd; }
+  #stBody table { width: 100%; border-collapse: collapse; }
+  #stBody td, #stBody th { padding: 3px 4px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+  #stBody summary { cursor: pointer; }
+  #stBody .op { color: var(--muted); font-size: 11px; }
+  #results { overflow-y: auto; resize: vertical; }
+  .j { border: 1px solid var(--line); border-radius: 6px; padding: 6px; margin-top: 6px; cursor: pointer; }
+  .j.sel { border-color: #0d6efd; }
+  .j ol { margin: 6px 0 0; padding-left: 18px; font-size: 12px; display: none; }
+  .j.sel ol { display: block; }
+  .deps { border-collapse: collapse; margin-top: 4px; }
+  .deps td { padding: 2px 6px 2px 0; }
+  @media (max-width: 700px) {
+    body { flex-direction: column; }
+    #side { width: 100%; max-height: 45vh; border-right: 0; border-bottom: 1px solid var(--line); }
+    #side.closed #routes { display: none; }
+    #toggle { display: block; }
+    #grip { display: none; }
+    #side { width: 100% !important; }
+  }
+</style>
+</head>
+<body>
+<div id="side">
+  <header>
+    <details id="planner" open>
+      <summary><b>Percorso</b></summary>
+      <div class="pl">
+        <button data-pick="from">A · Partenza</button><input type="search" id="fromTxt" data-for="from" placeholder="indirizzo, fermata o clic sulla mappa">
+        <button data-pick="to">B · Arrivo</button><input type="search" id="toTxt" data-for="to" placeholder="indirizzo, fermata o clic sulla mappa">
+        <button id="gps">Usa mia posizione come A</button><span></span>
+        <input type="datetime-local" id="when"><button id="go">Cerca</button>
+        <button id="clear">Cancella percorso</button>
+        <select id="nOpt" title="Quante soluzioni cercare">
+          <option value="3">3 soluzioni</option><option value="5">5 soluzioni</option>
+          <option value="8">8 soluzioni</option><option value="10">10 soluzioni</option>
+        </select>
+      </div>
+      <div id="sugg"></div>
+      <div id="results"></div>
+    </details>
+    <details id="stInfo">
+      <summary><b>Stazione</b></summary>
+      <input type="search" id="stQ" list="stList" placeholder="Nome stazione (es. Parma, Milano Rogoredo)">
+      <datalist id="stList"></datalist>
+      <div id="stBody"></div>
+    </details>
+    <input type="search" id="q" placeholder="Cerca linea…">
+    <label><input type="checkbox" id="allBuses" checked> Mostra tutti i bus (non solo linee scelte)</label>
+    <label><input type="checkbox" id="showStops" checked> Fermate (zoom vicino)</label>
+    <label><input type="checkbox" id="showTrains"> Treni (binari e stazioni)</label>
+    <button id="toggle">Linee ▾</button>
+    <div id="status">Caricamento…</div>
+  </header>
+  <div id="vgrip" title="Trascina per ridimensionare (doppio clic: automatico)"></div>
+  <div id="routes"></div>
+</div>
+<div id="grip" title="Trascina per ridimensionare (doppio clic: larghezza iniziale)"></div>
+<div id="map"></div>
+<script>
+const map = L.map('map', { preferCanvas: true }).setView([44.8015, 10.328], 13);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
+const lineLayer = L.layerGroup().addTo(map), stopLayer = L.layerGroup(), busLayer = L.layerGroup().addTo(map);
+const $ = id => document.getElementById(id);
+// sidebar width: drag the grip, double-click to reset; remembered per browser
+const setSide = w => {
+  $('side').style.width = w ? Math.max(220, Math.min(w, innerWidth - 200)) + 'px' : '';
+  try { localStorage.setItem('tep.side', w || ''); } catch {}
+  map.invalidateSize();
+};
+try { if (+localStorage.getItem('tep.side')) $('side').style.width = localStorage.getItem('tep.side') + 'px'; } catch {}
+map.invalidateSize();
+$('grip').addEventListener('pointerdown', e => {
+  $('grip').setPointerCapture(e.pointerId);
+  $('grip').classList.add('drag');
+  const move = ev => setSide(ev.clientX);
+  $('grip').addEventListener('pointermove', move);
+  $('grip').addEventListener('pointerup', () => { $('grip').removeEventListener('pointermove', move); $('grip').classList.remove('drag'); }, { once: true });
+});
+$('grip').addEventListener('dblclick', () => setSide(0));
+
+// split between controls (top) and line list (bottom): same idea, vertical
+const head = document.querySelector('#side header');
+const setHead = h => {
+  const max = $('side').clientHeight - 80;
+  head.style.height = h ? Math.max(80, Math.min(h, max)) + 'px' : '';
+  head.style.maxHeight = h ? 'none' : '';
+  try { localStorage.setItem('tep.head', h || ''); } catch {}
+};
+try { if (+localStorage.getItem('tep.head')) setHead(+localStorage.getItem('tep.head')); } catch {}
+$('vgrip').addEventListener('pointerdown', e => {
+  $('vgrip').setPointerCapture(e.pointerId);
+  $('vgrip').classList.add('drag');
+  const top = head.getBoundingClientRect().top;
+  const move = ev => setHead(ev.clientY - top);
+  $('vgrip').addEventListener('pointermove', move);
+  $('vgrip').addEventListener('pointerup', () => { $('vgrip').removeEventListener('pointermove', move); $('vgrip').classList.remove('drag'); }, { once: true });
+});
+$('vgrip').addEventListener('dblclick', () => setHead(0));
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+let S, routeById = {}, selected = new Set(JSON.parse(localStorage.getItem('tep.sel') || '[]'));
+
+const hhmm = m => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+const TRAIN_COLOR = '#c00';
+const trainBadge = l => `<span class="badge" style="background:${TRAIN_COLOR}">🚆 ${esc(l.route)}</span>`;
+const badge = id => { const r = routeById[id]; return `<span class="badge" style="background:${r ? r.color : '#0d2aba'}">${esc(r ? r.name : id)}</span>`; };
+
+async function init() {
+  S = await (await fetch('/api/static')).json();
+  S.routes.forEach(r => routeById[r.id] = r);
+  S.routes.sort((a, b) => a.name.localeCompare(b.name, 'it', { numeric: true }));
+  renderRoutes();
+  drawLines();
+  for (const [id, [name, lat, lon]] of Object.entries(S.stops))
+    L.circleMarker([lat, lon], { radius: 5, color: '#333', weight: 1, fillColor: '#fff', fillOpacity: 1, bubblingMouseEvents: false })
+      .bindPopup('…').on('popupopen', e => stopPopup(e.popup, id, name)).addTo(stopLayer);
+  updateStops();
+  pollBuses();
+}
+
+function renderRoutes() {
+  const q = $('q').value.toLowerCase();
+  $('routes').innerHTML = S.routes.filter(r => !q || (r.name + ' ' + r.desc).toLowerCase().includes(q)).map(r => `
+    <label><input type="checkbox" data-id="${esc(r.id)}" ${selected.has(r.id) ? 'checked' : ''}>
+      <span class="badge" style="background:${esc(r.color)}">${esc(r.name)}</span>
+      <span class="desc" title="${esc(r.desc)}">${esc(r.desc)}</span></label>`).join('');
+}
+
+function drawLines() {
+  lineLayer.clearLayers();
+  const bounds = L.latLngBounds([]);
+  for (const id of selected) {
+    const r = routeById[id];
+    if (!r) continue;
+    for (const sid of r.shapes) {
+      L.polyline(S.shapes[sid], { color: '#000', weight: 7, opacity: 0.35, interactive: false }).addTo(lineLayer); // casing so pale line colors stay visible
+      const pl = L.polyline(S.shapes[sid], { color: r.color, weight: 4, opacity: 0.8 }).bindTooltip(`${r.name} – ${r.desc}`, { sticky: true });
+      pl.addTo(lineLayer);
+      bounds.extend(pl.getBounds());
+    }
+  }
+  return bounds;
+}
+
+$('routes').addEventListener('change', e => {
+  const id = e.target.dataset.id;
+  e.target.checked ? selected.add(id) : selected.delete(id);
+  try { localStorage.setItem('tep.sel', JSON.stringify([...selected])); } catch {}
+  const b = drawLines();
+  if (e.target.checked && b.isValid()) map.fitBounds(b, { padding: [20, 20] });
+  renderBuses();
+});
+$('q').addEventListener('input', renderRoutes);
+$('allBuses').addEventListener('change', renderBuses);
+$('showStops').addEventListener('change', updateStops);
+$('toggle').addEventListener('click', () => $('side').classList.toggle('closed'));
+map.on('zoomend', updateStops);
+function updateStops() {
+  const on = $('showStops').checked && map.getZoom() >= 15;
+  on ? stopLayer.addTo(map) : stopLayer.remove();
+}
+
+async function stopPopup(popup, id, name) {
+  popup.setContent(`<b>${esc(name)}</b><br>Caricamento…`);
+  const deps = await (await fetch('/api/departures?stop=' + encodeURIComponent(id))).json();
+  popup.setContent(`<b>${esc(name)}</b> <small>(${esc(id)})</small>` + (deps.length
+    ? `<table class="deps">${deps.map(([m, r, h]) => `<tr><td>${hhmm(m)}</td><td>${badge(r)}</td><td>${esc(h)}</td></tr>`).join('')}</table>`
+    : '<br>Nessuna partenza in programma oggi.'));
+}
+
+let buses = [], lastTs = '';
+async function pollBuses() {
+  try {
+    const d = await (await fetch('/api/vehicles')).json();
+    buses = d.vehicles; lastTs = d.ts ? new Date(d.ts * 1000).toLocaleString('it-IT') : '';
+    $('status').textContent = d.error ? 'Errore GPS: ' + d.error : `${buses.length} bus in linea · ${lastTs}`;
+  } catch (e) { $('status').textContent = 'Server non raggiungibile'; }
+  renderBuses();
+  setTimeout(pollBuses, 5000);
+}
+
+// markers kept by vehicle label so an open popup survives the 5 s refresh
+const busMarkers = new Map();
+function renderBuses() {
+  const all = $('allBuses').checked || !selected.size, seen = new Set();
+  for (const b of buses) {
+    if (!all && !selected.has(b.route)) continue;
+    seen.add(b.label);
+    const r = routeById[b.route], color = r ? r.color : '#0d2aba';
+    const arrow = b.bearing != null ? `<svg class="arrow" viewBox="0 0 30 30" style="transform:rotate(${+b.bearing}deg)"><path d="M15 0 L20 8 L10 8 Z" fill="${esc(color)}" stroke="#fff"/></svg>` : '';
+    const icon = L.divIcon({ className: '', iconSize: [30, 30], html: `<div class="bus">${arrow}<span class="lbl" style="background:${esc(color)}">${esc(r ? r.name : b.route)}</span></div>` });
+    const stop = S.stops[b.stop];
+    const html = `${badge(b.route)} <b>${esc(b.headsign)}</b><br>Veicolo ${esc(b.label)}` +
+      (b.speed != null ? ` · ${Math.round(b.speed * 3.6)} km/h` : '') +
+      (stop ? `<br>Fermata: ${esc(stop[0])}` : '') +
+      (b.ts ? `<br>Agg.: ${new Date(b.ts * 1000).toLocaleTimeString('it-IT')}` : '');
+    let m = busMarkers.get(b.label);
+    if (!m) busMarkers.set(b.label, m = L.marker([b.lat, b.lon], { zIndexOffset: 1000 }).bindPopup('').addTo(busLayer));
+    m.setLatLng([b.lat, b.lon]).setIcon(icon).setPopupContent(html);
+  }
+  for (const [label, m] of busMarkers) if (!seen.has(label)) { m.remove(); busMarkers.delete(label); }
+}
+
+// --- trains: OpenRailwayMap track tiles + OSM stations (no live data: ViaggiaTreno blocks scripted access) ---
+const trainLayer = L.layerGroup([L.tileLayer('https://{s}.tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png',
+  { maxZoom: 19, subdomains: 'abc', opacity: 0.8, attribution: '© OpenRailwayMap' })]);
+let trainsLoaded = false;
+$('showTrains').addEventListener('change', async e => {
+  try { localStorage.setItem('tep.trains', e.target.checked ? '1' : ''); } catch {}
+  if (!e.target.checked) return trainLayer.remove();
+  trainLayer.addTo(map);
+  if (trainsLoaded) return;
+  const icon = L.divIcon({ className: '', iconSize: [18, 18], html: '<div style="width:18px;height:18px;background:#c00;color:#fff;border:2px solid #fff;border-radius:3px;font:700 11px/14px system-ui;text-align:center">T</div>' });
+  const stations = await (await fetch('/api/trains')).json();
+  trainsLoaded = stations.length > 0;  // empty = Overpass was busy; retry on next toggle
+  for (const s of stations)
+    L.marker([s.lat, s.lon], { icon, title: s.name })
+      .bindPopup('…', { maxWidth: 420 }).on('popupopen', e => trainPopup(e.popup, s, false)).addTo(trainLayer);
+});
+
+async function trainPopup(popup, s, arrivals) {
+  const head = `<b>🚆 ${esc(s.name)}</b>`;
+  if (!s.rfi) return popup.setContent(`${head}<br><small>${esc(s.operator)}<br>Orari in tempo reale non disponibili (linea FER, non coperta da RFI).</small>`);
+  popup.setContent(`${head}<br>Caricamento…`);
+  const board = await (await fetch(`/api/trainboard?id=${s.rfi}&arrivals=${arrivals ? 1 : 0}`)).json();
+  const other = `<a href="#" class="flip">${arrivals ? 'Mostra partenze' : 'Mostra arrivi'}</a> · <a href="#" class="more">Dettagli</a>`;
+  const rows = board.error ? `<br>Errore: ${esc(board.error)}` : !board.length ? '<br>Nessun treno nelle prossime ore.'
+    : `<table class="deps"><tr><th>Ora</th><th>Ritardo</th><th>Treno</th><th>${arrivals ? 'Da' : 'Per'}</th><th>Bin.</th></tr>` +
+      board.slice(0, 15).map(t => `<tr title="${esc(t.stops)}"><td>${esc(t.time)}</td>
+        <td style="color:${t.delay && +t.delay !== 0 ? '#c00' : '#080'};font-weight:600">${!t.delay || +t.delay === 0 ? 'in orario' : +t.delay > 0 ? `+${+t.delay}'` : esc(t.delay)}</td>
+        <td>${esc(t.cat)} ${esc(t.train)}</td><td>${esc(t.station)}</td><td>${esc(t.platform)}</td></tr>`).join('') + '</table>';
+  popup.setContent(`${head} — ${arrivals ? 'arrivi' : 'partenze'} · ${other}${rows}`);
+  popup.getElement()?.querySelector('.more')?.addEventListener('click', ev => {
+    L.DomEvent.stop(ev);
+    showStation({ name: s.name, id: s.rfi, lat: s.lat, lon: s.lon });
+  });
+  popup.getElement()?.querySelector('.flip')?.addEventListener('click', ev => { L.DomEvent.stop(ev); trainPopup(popup, s, !arrivals); });  // stop: else map sees the click and closes the popup
+}
+try { if (localStorage.getItem('tep.trains')) { $('showTrains').checked = true; $('showTrains').dispatchEvent(new Event('change')); } } catch {}
+
+// --- station details: any station with an RFI board (all of Italy) ---
+let rfiStations = null, stCur = null, stArrivals = false, stTimer;
+$('stInfo').addEventListener('toggle', async () => {
+  if (!$('stInfo').open) return clearTimeout(stTimer);
+  if (stCur) loadStation();
+  if (rfiStations?.length) return;
+  rfiStations = await (await fetch('/api/rfistations')).json();
+  $('stList').innerHTML = rfiStations.map(s => `<option value="${esc(s.name)}">`).join('');
+});
+$('stQ').addEventListener('input', () => {
+  const v = $('stQ').value.trim().toUpperCase(), s = rfiStations?.find(x => x.name === v);
+  if (s) showStation(s);
+});
+$('stQ').addEventListener('change', () => {  // Enter on partial text: first station starting with it
+  const v = $('stQ').value.trim().toUpperCase(), s = v && rfiStations?.find(x => x.name.startsWith(v));
+  if (s && s !== stCur) showStation(s);
+});
+function showStation(s) {
+  stCur = s; stArrivals = false;
+  $('stInfo').open = true; $('stQ').value = s.name;
+  loadStation();
+}
+async function loadStation() {
+  clearTimeout(stTimer);
+  const s = stCur, arrivals = stArrivals;
+  $('stBody').innerHTML = 'Caricamento…';
+  const board = await (await fetch(`/api/trainboard?id=${s.id}&arrivals=${arrivals ? 1 : 0}`)).json();
+  if (s !== stCur || arrivals !== stArrivals) return;  // user switched meanwhile
+  const late = board.length ? board.filter(t => +t.delay > 0) : [];
+  const stats = board.error ? '' : `${board.length} treni · ${late.length} in ritardo` +
+    (late.length ? ` (medio ${Math.round(late.reduce((a, t) => a + +t.delay, 0) / late.length)}', max ${Math.max(...late.map(t => +t.delay))}')` : '');
+  $('stBody').innerHTML = `
+    <p><b>${esc(s.name)}</b>${s.lat != null ? ' · <a href="#" id="stMap">mappa</a>' : ''}<br>
+      <span class="op">${stats} · aggiornato ${new Date().toLocaleTimeString('it-IT')} · si aggiorna ogni minuto</span></p>
+    <p class="tabs"><button data-arr="0" class="${arrivals ? '' : 'on'}">Partenze</button> <button data-arr="1" class="${arrivals ? 'on' : ''}">Arrivi</button></p>
+    ${board.error ? 'Errore: ' + esc(board.error) : !board.length ? 'Nessun treno nelle prossime ore.' : `<table>
+      <tr><th>Ora</th><th>Ritardo</th><th>Treno</th><th>${arrivals ? 'Da' : 'Per'}</th><th>Bin.</th></tr>
+      ${board.map(t => `<tr><td><b>${esc(t.time)}</b></td>
+        <td style="color:${t.delay && +t.delay !== 0 ? '#c00' : '#080'};font-weight:600">${!t.delay || +t.delay === 0 ? 'in orario' : +t.delay > 0 ? `+${+t.delay}'` : esc(t.delay)}</td>
+        <td>${esc(t.cat)} ${esc(t.train)}<div class="op">${esc(t.operator)}</div></td>
+        <td>${t.stops ? `<details><summary>${esc(t.station)}</summary><span class="op">${arrivals ? 'Fermate precedenti' : 'Fermate successive'}: ${esc(t.stops)}</span></details>` : esc(t.station)}</td>
+        <td>${esc(t.platform)}</td></tr>`).join('')}</table>`}`;
+  $('stBody').querySelectorAll('[data-arr]').forEach(b => b.addEventListener('click', () => { stArrivals = b.dataset.arr === '1'; loadStation(); }));
+  $('stMap')?.addEventListener('click', e => {
+    e.preventDefault();
+    if (!$('showTrains').checked) $('showTrains').click();
+    map.setView([s.lat, s.lon], 15);
+  });
+  if ($('stInfo').open) stTimer = setTimeout(loadStation, 60000);
+}
+
+// --- route planner ---
+const planLayer = L.layerGroup().addTo(map), pts = {}, ptMarkers = {};
+let picking = null, journeys = [];
+const now = new Date(); now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
+$('when').value = now.toISOString().slice(0, 16);
+
+function setPoint(which, ll, name) {
+  pts[which] = ll;
+  $(which + 'Txt').value = name || `${ll.lat.toFixed(5)}, ${ll.lng.toFixed(5)}`;
+  if (!ptMarkers[which]) {
+    ptMarkers[which] = L.marker(ll, { draggable: true, title: which === 'from' ? 'Partenza' : 'Arrivo' })
+      .bindTooltip(which === 'from' ? 'A' : 'B', { permanent: true, direction: 'top' })
+      .on('dragend', e => setPoint(which, e.target.getLatLng())).addTo(map);
+  } else ptMarkers[which].setLatLng(ll);
+  if (pts.from && pts.to) planRoute();
+}
+document.querySelectorAll('[data-pick]').forEach(b => b.addEventListener('click', () => {
+  picking = b.dataset.pick;
+  document.querySelectorAll('[data-pick]').forEach(x => x.classList.toggle('active', x === b));
+  $(picking + 'Txt').placeholder = 'clicca sulla mappa…';
+}));
+
+// search box: stop names matched locally, addresses via /api/geocode (Nominatim)
+let sugg = [], suggFor = null, suggTimer;
+const norm = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+// TEP stop names abbreviate: "b.ra Bixio", "vle Toschi", "pza Garibaldi"
+const ABBR = { 'b.ra': 'barriera', bra: 'barriera', vle: 'viale', str: 'strada', st: 'strada', pza: 'piazza', 'p.za': 'piazza', 'p.le': 'piazzale', ple: 'piazzale', 'v.': 'via', 'l.go': 'largo' };
+const stopKey = n => { const k = norm(n); return k + ' ' + k.split(/\s+/).map(w => ABBR[w] || w).join(' '); };
+document.querySelectorAll('.pl input[type=search]').forEach(inp => inp.addEventListener('input', () => {
+  clearTimeout(suggTimer);
+  suggFor = inp.dataset.for;
+  const q = inp.value.trim();
+  if (q.length < 3) return $('sugg').innerHTML = '';
+  const words = norm(q).split(/\s+/), seen = new Set();
+  sugg = Object.entries(S.stops).filter(([, [n]]) => { const k = stopKey(n); return words.every(w => k.includes(w)) && !seen.has(k) && seen.add(k); })
+    .slice(0, 5).map(([, [n, lat, lon]]) => ({ name: n, lat, lon, stop: true }));
+  renderSugg();
+  suggTimer = setTimeout(async () => {  // debounce: Nominatim allows ~1 request/s
+    const addr = await (await fetch('/api/geocode?q=' + encodeURIComponent(q))).json();
+    if (inp.value.trim() !== q) return;
+    sugg = sugg.filter(s => s.stop).concat(addr);
+    renderSugg();
+  }, 700);
+}));
+function renderSugg() {
+  $('sugg').innerHTML = sugg.map((s, i) => `<div data-i="${i}" title="${esc(s.name)}">${s.stop ? '🚏 ' : '📍 '}${esc(s.name)}</div>`).join('');
+}
+$('sugg').addEventListener('click', e => {
+  const s = sugg[e.target.closest('[data-i]')?.dataset.i];
+  if (!s) return;
+  $('sugg').innerHTML = '';
+  const ll = L.latLng(s.lat, s.lon);
+  setPoint(suggFor, ll, s.name.split(',').slice(0, 2).join(','));
+  if (!(pts.from && pts.to)) map.setView(ll, 16);
+});
+map.on('click', e => {
+  if (!picking) picking = !pts.from ? 'from' : !pts.to ? 'to' : null;
+  if (!picking) return;
+  const which = picking; picking = null;
+  document.querySelectorAll('[data-pick]').forEach(x => x.classList.remove('active'));
+  setPoint(which, e.latlng);
+});
+$('gps').addEventListener('click', () => navigator.geolocation.getCurrentPosition(
+  p => { const ll = L.latLng(p.coords.latitude, p.coords.longitude); setPoint('from', ll, 'La mia posizione'); map.panTo(ll); },
+  e => alert('Posizione non disponibile: ' + e.message)));
+$('go').addEventListener('click', planRoute);
+$('clear').addEventListener('click', () => {
+  for (const w of ['from', 'to']) { ptMarkers[w]?.remove(); delete ptMarkers[w]; delete pts[w]; $(w + 'Txt').value = ''; }
+  journeys = []; planLayer.clearLayers();
+  $('results').innerHTML = $('sugg').innerHTML = '';
+});
+$('when').addEventListener('change', planRoute);
+$('nOpt').addEventListener('change', () => {
+  try { localStorage.setItem('tep.nOpt', $('nOpt').value); } catch {}
+  if (pts.from && pts.to) planRoute();
+});
+try { $('nOpt').value = localStorage.getItem('tep.nOpt') || '3'; } catch {}
+
+async function planRoute() {
+  if (!pts.from || !pts.to) return alert('Imposta partenza (A) e arrivo (B).');
+  const ll = p => `${p.lat},${p.lng}`;
+  $('results').textContent = 'Calcolo… (con i treni può servire qualche secondo)';
+  journeys = await (await fetch(`/api/plan?from=${ll(pts.from)}&to=${ll(pts.to)}&t=${$('when').value}&n=${$('nOpt').value}`)).json();
+  const dur = m => m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+  const icon = l => l.type === 'train' ? trainBadge(l) : l.type === 'bus' ? badge(l.route) : '';
+  const delay = l => l.delay ? ` <span style="color:#c00">(ritardo ${l.delay}' incluso)</span>` : '';
+  $('results').innerHTML = journeys.map((j, i) => `<div class="j" data-i="${i}">
+      <b>${hhmm(j.dep)} → ${hhmm(j.arr)}</b> (${dur(j.arr - j.dep)})
+      ${j.legs.map(icon).join(' ')}
+      <ol>${j.legs.map(l => l.type !== 'walk'
+        ? `<li>${hhmm(l.dep)} ${icon(l)} da <b>${esc(l.from.name)}</b> dir. ${esc(l.headsign)} — scendi a <b>${esc(l.to.name)}</b> ${hhmm(l.arr)} (${l.stops} fermate)${delay(l)}</li>`
+        : `<li>${hhmm(l.dep)} a piedi ${l.m} m (${l.min} min) fino a ${esc(l.to.name)}</li>`).join('')}</ol></div>`).join('')
+    || 'Nessun percorso trovato.';
+  showJourney(0);
+}
+$('results').addEventListener('click', e => { const el = e.target.closest('.j'); if (el) showJourney(+el.dataset.i); });
+
+function showJourney(i) {
+  planLayer.clearLayers();
+  document.querySelectorAll('.j').forEach(el => el.classList.toggle('sel', +el.dataset.i === i));
+  const j = journeys[i];
+  if (!j) return;
+  const b = L.latLngBounds([]), pending = [];
+  for (const l of j.legs) {
+    const ride = l.type !== 'walk';
+    const path = l.path || [[l.from.lat, l.from.lon], [l.to.lat, l.to.lon]];
+    const color = l.type === 'train' ? TRAIN_COLOR : ride ? (routeById[l.route]?.color || '#0d2aba') : '#555';
+    if (ride) L.polyline(path, { color: '#000', weight: 9, opacity: 0.4 }).addTo(planLayer);
+    const line = L.polyline(path, ride ? { color, weight: 6 } : { color, weight: 4, dashArray: '4 8' }).addTo(planLayer);
+    if (ride) L.circleMarker(path[0], { radius: 6, color: '#000', fillColor: '#fff', fillOpacity: 1 })
+      .bindTooltip(`${hhmm(l.dep)} ${esc(l.from.name)}`).addTo(planLayer);
+    if (!ride) line.bindTooltip(`A piedi ${l.m} m · ${l.min} min`, { sticky: true });
+    if (!ride && !l.path && l.m > 20) pending.push([l, line]);
+    path.forEach(p => b.extend(p));
+  }
+  map.fitBounds(b, { padding: [30, 30] });
+  walkPaths(j, pending);
+}
+
+// walking legs start as straight dashes, then follow the streets once the foot router answers (~1 s per leg)
+async function walkPaths(j, pending) {
+  for (const [l, line] of pending) {
+    if (journeys[document.querySelector('.j.sel')?.dataset.i] !== j) return;  // another option was selected
+    try {
+      const r = await (await fetch(`/api/walk?from=${l.from.lat},${l.from.lon}&to=${l.to.lat},${l.to.lon}`)).json();
+      if (r.path) { l.path = r.path; line.setLatLngs(r.path); }
+    } catch {}
+  }
+}
+
+init().catch(e => $('status').textContent = 'Errore: ' + e.message);
+</script>
+</body>
+</html>

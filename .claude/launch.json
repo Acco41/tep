@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "tep", "runtimeExecutable": "python", "runtimeArgs": ["server.py", "8001"], "port": 8001, "autoPort": false }
+  ]
+}
