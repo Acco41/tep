@@ -50,3 +50,7 @@ A smoke check of the journey planner and train-station matching. It needs the do
 - [RFI](https://www.rfi.it/): train arrival and departure boards
 
 This is an unofficial project with no connection to TEP or RFI. Use their services with respect for their terms and rate limits.
+
+## License
+
+The code is under the [MIT License](LICENSE). The data it downloads or caches is not covered by it: `stations_it.json` is derived from OpenStreetMap data (© OpenStreetMap contributors, [ODbL](https://opendatacommons.org/licenses/odbl/)), and TEP and RFI data stay under their own terms. The Gradle wrapper files in `android/` are under the Apache License 2.0.
